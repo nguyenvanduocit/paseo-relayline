@@ -6,6 +6,7 @@ import { liveClaudeDirectory, updateClaudeToken } from "./claude-live";
 import { competingPlugin, liveConfigured, paseoHome, readHostConfig } from "./setup";
 import { credential, decryptAccounts, encryptAccounts } from "./backup";
 import { readQuota } from "./quota";
+import { probe, type Probe } from "./probe";
 import type { Preferences, Quota } from "../shared/contracts";
 
 const storedAccounts = z.array(z.object({
@@ -14,12 +15,22 @@ const storedAccounts = z.array(z.object({
 type Stored = z.infer<typeof storedAccounts>[number];
 type Health = "unchecked" | "ready" | "rejected" | "unreachable";
 type Route = { accountId: string; directory: string; fingerprint: string };
+type Limit = { fingerprint: string; limited: boolean; resetAt: number | null; utilization: number | null; windows: Quota["windows"]; checkedAt: number };
 const fingerprint = (token: string) => createHash("sha256").update(token).digest("hex");
+const minute = 60_000;
+const jitter = (ms: number, spread = 0.2) => Math.round(ms * (1 - spread + Math.random() * spread * 2));
+/** Accounts this close to a window limit are used last. */
+const nearLimit = 0.9;
 
 export class Pool {
   private readonly health = new Map<string, { status: Health; checkedAt: number; fingerprint: string }>();
   private readonly quotas = new Map<string, { fingerprint: string; data: Quota; retryAt: number }>();
   private readonly cooldown = new Map<string, number>();
+  private readonly limits = new Map<string, Limit>();
+  private readonly nextProbe = new Map<string, number>();
+  private readonly failures = new Map<string, number>();
+  private probing = false;
+  private nextSlot = 0;
   private readonly assignments = new Map<string, Route>();
   private readonly switches = new Set<string>();
   private writes = Promise.resolve();
@@ -70,12 +81,9 @@ export class Pool {
   async view(agentId?: string) {
     const now = Date.now();
     const accounts = (await this.read()).map(({ id, label, parked, token }) => {
-      const until = this.cooldown.get(id);
-      const quota = this.quotas.get(id);
-      return { id, label, parked, health: until && until > now ? "cooling" as const : this.tokenHealth(id, token),
-        availableAt: until && until > now ? until : null,
-        quota: quota?.fingerprint === fingerprint(token) ? quota.data : null };
-
+      const until = this.coolingUntil(id, token, now);
+      return { id, label, parked, health: until ? "cooling" as const : this.tokenHealth(id, token),
+        availableAt: until, quota: this.quota(id, token) };
     });
     const config = await readHostConfig().catch(() => null);
     return { accounts, activeAccount: agentId ? this.assignments.get(agentId)?.accountId ?? null : null,
@@ -169,21 +177,86 @@ export class Pool {
         if (index < 0) throw new Error("This account is no longer in the pool.");
         if (action === "remove") {
           accounts.splice(index, 1);
-          this.health.delete(id);
-          this.quotas.delete(id);
-          this.cooldown.delete(id);
+          for (const state of [this.health, this.quotas, this.cooldown, this.limits, this.nextProbe, this.failures]) state.delete(id);
         } else accounts[index]!.parked = action === "park";
       });
     }
     return this.view();
   }
 
-  async recheck() {
+  /**
+   * Probes at most one account per call. Each account keeps its own due time, so checks
+   * spread across the interval instead of reaching Anthropic as one burst.
+   */
+  async tick() {
     const now = Date.now();
+    if (this.probing || now < this.nextSlot) return;
     const accounts = (await this.read()).filter((account) => !account.parked);
-    for (let index = 0; index < accounts.length; index += 3) {
-      await Promise.all(accounts.slice(index, index + 3).filter((account) => now - (this.health.get(account.id)?.checkedAt ?? 0) > 270_000).map((account) => this.check(account)));
+    let due: Stored | undefined;
+    let dueAt = Infinity;
+    for (const account of accounts) {
+      const at = this.tokenHealth(account.id, account.token) === "unchecked" ? 0 : this.nextProbe.get(account.id) ?? 0;
+      if (at <= now && at < dueAt) [due, dueAt] = [account, at];
     }
+    if (!due) return;
+    this.probing = true;
+    try {
+      await this.check(due);
+    } finally {
+      this.probing = false;
+      // New accounts get checked quickly; routine probes share a four-minute spread.
+      const spacing = dueAt === 0 ? 2_000 : Math.min(30_000, Math.max(5_000, 240_000 / accounts.length));
+      this.nextSlot = Date.now() + jitter(spacing, 0.3);
+    }
+  }
+
+  private limit(id: string, token: string) {
+    const current = this.limits.get(id);
+    return current?.fingerprint === fingerprint(token) ? current : undefined;
+  }
+
+  /** Returns when a cooling account becomes usable, or null when it is not cooling. */
+  private coolingUntil(id: string, token: string, now = Date.now()): number | null {
+    const limit = this.limit(id, token);
+    const limitedUntil = limit?.limited ? limit.resetAt ?? limit.checkedAt + 30 * minute : 0;
+    const until = Math.max(this.cooldown.get(id) ?? 0, limitedUntil);
+    return until > now ? until : null;
+  }
+
+  private usable(account: Stored, now = Date.now()) {
+    return !account.parked && this.tokenHealth(account.id, account.token) === "ready" && !this.coolingUntil(account.id, account.token, now);
+  }
+
+  private quota(id: string, token: string): Quota | null {
+    const usage = this.quotas.get(id);
+    const data = usage?.fingerprint === fingerprint(token) ? usage.data : null;
+    const limit = this.limit(id, token);
+    if (!limit?.windows.length) return data;
+    // Probe headers carry the freshest 5-hour and weekly numbers. Model-specific windows come from the usage endpoint.
+    const extra = data?.status === "available" ? data.windows.filter((window) => !limit.windows.some(({ id: key }) => key === window.id)) : [];
+    return { status: "available", checkedAt: limit.checkedAt, windows: [...limit.windows, ...extra] };
+  }
+
+  private schedule(id: string, result: Probe, assigned: boolean) {
+    const now = Date.now();
+    let delay: number;
+    if (result.status === "unreachable") {
+      const failures = (this.failures.get(id) ?? 0) + 1;
+      this.failures.set(id, failures);
+      delay = Math.min(60 * minute, 5 * minute * 2 ** (failures - 1));
+    } else {
+      this.failures.delete(id);
+      if (result.status === "rejected") delay = 6 * 60 * minute;
+      else if (result.status === "limited") {
+        // Check again shortly after the reset, never sooner than five minutes and never later than six hours.
+        const reset = result.resetAt ? result.resetAt - now + 30_000 + Math.random() * 90_000 : 30 * minute;
+        delay = Math.min(6 * 60 * minute, Math.max(5 * minute, reset));
+      } else {
+        const used = result.utilization ?? 0.5;
+        delay = used >= nearLimit ? 3 * minute : used < 0.5 && !assigned ? 8 * minute : 5 * minute;
+      }
+    }
+    this.nextProbe.set(id, now + jitter(delay));
   }
 
   private tokenHealth(id: string, token: string): Health {
@@ -192,23 +265,25 @@ export class Pool {
   }
 
   private async check(account: Stored): Promise<Health> {
-    let status: Health = "unreachable";
     const digest = fingerprint(account.token);
-    const headers = { Authorization: `Bearer ${account.token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20" };
-    try {
-      const response = await fetch("https://api.anthropic.com/v1/models?limit=1", {
-        headers,
-        signal: AbortSignal.timeout(5_000), redirect: "error",
-      });
-      status = response.ok ? "ready" : response.status === 401 ? "rejected" : "unreachable";
-      await response.body?.cancel();
-    } catch {
-      // A connection failure leaves the credential unverified.
-    }
+    const result = await probe(account.token);
     const stillCurrent = async () => (await this.read()).some(({ id, token }) => id === account.id && token === account.token);
-    if (!await stillCurrent()) return status;
-    this.health.set(account.id, { status, checkedAt: Date.now(), fingerprint: digest });
+    if (!await stillCurrent()) return result.status === "limited" ? "ready" : result.status;
+    const now = Date.now();
+    const previous = this.health.get(account.id);
+    const assigned = [...this.assignments.values()].some((route) => route.accountId === account.id);
+    this.schedule(account.id, result, assigned);
+    // A network error keeps a recent good result, so one dropped request does not pull an account out of rotation.
+    const status: Health = result.status === "limited" ? "ready"
+      : result.status === "unreachable" && previous?.fingerprint === digest && previous.status === "ready" && now - previous.checkedAt < 15 * minute ? "ready"
+      : result.status;
+    if (result.status !== "unreachable" || status !== "ready") this.health.set(account.id, { status, checkedAt: now, fingerprint: digest });
+    if (result.status === "ready" || result.status === "limited") {
+      this.limits.set(account.id, { fingerprint: digest, limited: result.status === "limited", resetAt: result.resetAt,
+        utilization: result.utilization, windows: result.windows, checkedAt: now });
+    }
     if (status === "ready") {
+      const headers = { Authorization: `Bearer ${account.token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20" };
       const reading = this.quotaChecks.then(async () => {
         const now = Date.now();
         const previous = this.quotas.get(account.id);
@@ -219,8 +294,9 @@ export class Pool {
         if (!await stillCurrent()) return;
         const data = quota.status === "unavailable" && previous?.fingerprint === digest && previous.data.status === "available"
           ? previous.data : quota;
+        // Probes already report the main windows, so the usage endpoint is read sparingly.
         // Permission failures are sticky for a token. A replacement immediately gets its own check.
-        const delay = quota.status === "restricted" ? 86_400_000 : 90_000;
+        const delay = quota.status === "restricted" ? 86_400_000 : 15 * minute;
         this.quotas.set(account.id, { fingerprint: digest, data, retryAt: retryAt ?? Date.now() + delay });
       });
       this.quotaChecks = reading.catch(() => {});
@@ -229,10 +305,14 @@ export class Pool {
     return status;
   }
 
-  private async select(settings: Preferences, except?: string) {
+  private async select(settings: Preferences, except = new Set<string>(), byHeadroom = false) {
     const now = Date.now();
-    const accounts = (await this.read()).filter((account) => account.id !== except && !account.parked &&
-      (this.cooldown.get(account.id) ?? 0) <= now && this.tokenHealth(account.id, account.token) === "ready");
+    const accounts = (await this.read()).filter((account) => !except.has(account.id) && this.usable(account, now));
+    const used = (account: Stored) => this.limit(account.id, account.token)?.utilization ?? 0.5;
+    if (byHeadroom) {
+      accounts.sort((left, right) => used(left) - used(right));
+      return accounts[0];
+    }
     if (settings.accountPolicy === "spread") {
       const counts = new Map<string, number>();
       for (const assignment of this.assignments.values()) counts.set(assignment.accountId, (counts.get(assignment.accountId) ?? 0) + 1);
@@ -241,7 +321,8 @@ export class Pool {
       const last = accounts.findIndex((account) => account.id === this.previous);
       if (last > 0) accounts.unshift(accounts.splice(last, 1)[0]!);
     }
-    return accounts[0];
+    // Keep policy order, but do not open a session on an account about to hit its limit while others have room.
+    return accounts.find((account) => used(account) < nearLimit) ?? accounts[0];
   }
 
   async open(agentId: string, settings: Preferences) {
@@ -266,7 +347,7 @@ export class Pool {
     this.switches.add(agentId);
     try {
       const account = (await this.read()).find((entry) => entry.id === accountId && !entry.parked);
-      if (!account || this.tokenHealth(account.id, account.token) !== "ready" || (this.cooldown.get(account.id) ?? 0) > Date.now()) {
+      if (!account || !this.usable(account)) {
         throw new Error("That account is not ready.");
       }
       const digest = fingerprint(account.token);
@@ -286,11 +367,26 @@ export class Pool {
   async failover(agentId: string, reason: "quota" | "authentication", settings: Preferences) {
     const current = this.assignments.get(agentId);
     if (!current || settings.accountPolicy === "off") return false;
-    if (reason === "quota") this.cooldown.set(current.accountId, Date.now() + 30 * 60_000);
-    else this.health.set(current.accountId, { status: "rejected", checkedAt: Date.now(), fingerprint: current.fingerprint });
-    const next = await this.select(settings, current.accountId);
-    if (!next) return false;
-    await this.move(agentId, next.id);
-    return true;
+    if (reason === "quota") {
+      this.cooldown.set(current.accountId, Date.now() + 30 * minute);
+      // The probe learns the real reset time, which for a weekly limit can be days away.
+      const failed = (await this.read()).find((account) => account.id === current.accountId);
+      if (failed) await this.check(failed).catch(() => {});
+    } else this.health.set(current.accountId, { status: "rejected", checkedAt: Date.now(), fingerprint: current.fingerprint });
+    const tried = new Set([current.accountId]);
+    // Confirm a candidate with a fresh probe before switching, so failover never lands on another limited account.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const next = await this.select(settings, tried, true);
+      if (!next) return false;
+      tried.add(next.id);
+      const known = this.limit(next.id, next.token);
+      if (!known || Date.now() - known.checkedAt > minute) {
+        await this.check(next).catch(() => {});
+        if (!this.usable(next)) continue;
+      }
+      await this.move(agentId, next.id);
+      return true;
+    }
+    return false;
   }
 }

@@ -119,3 +119,69 @@ it("imports encrypted backups additively and preserves the pause state of new ac
     await rm(otherRoot, { recursive: true, force: true });
   }
 });
+
+describe("rate-limit probes", () => {
+  const third = "sk-ant-oat-fixture-three";
+  const limited = new Set<string>();
+  let probes: string[];
+  beforeEach(() => {
+    limited.clear();
+    probes = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/api/oauth/usage")) return new Response(null, { status: 403 });
+      const token = (init.headers as Record<string, string>).Authorization.slice(7);
+      probes.push(token);
+      const reset = String(Math.floor(Date.now() / 1_000) + 3 * 86_400);
+      return limited.has(token)
+        ? new Response("{}", { status: 429, headers: { "anthropic-ratelimit-unified-status": "rejected",
+          "anthropic-ratelimit-unified-reset": reset, "anthropic-ratelimit-unified-7d-utilization": "1.0" } })
+        : new Response("{}", { status: 200, headers: { "anthropic-ratelimit-unified-status": "allowed",
+          "anthropic-ratelimit-unified-5h-utilization": "0.2", "anthropic-ratelimit-unified-7d-utilization": "0.1" } });
+    }));
+  });
+
+  it("probes with Haiku and shows a limited account as cooling until its reset", async () => {
+    limited.add(first);
+    const { accounts } = await pool.save({ label: "First", token: first });
+    const [{ url, init }] = (fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls
+      .filter(([address]) => address.endsWith("/v1/messages")).map(([url, init]) => ({ url, init }));
+    expect(url).toContain("/v1/messages");
+    expect(JSON.parse(init.body as string)).toMatchObject({ max_tokens: 1, model: expect.stringContaining("haiku") });
+    expect(accounts[0]!.health).toBe("cooling");
+    expect(accounts[0]!.availableAt).toBeGreaterThan(Date.now() + 2 * 86_400_000);
+    expect(accounts[0]!.quota?.windows.find(({ id }) => id === "seven_day")?.usedPercent).toBe(100);
+  });
+
+  it("fails over past accounts that a fresh probe shows are limited", async () => {
+    await pool.save({ label: "First", token: first });
+    await pool.save({ label: "Second", token: second });
+    await pool.save({ label: "Third", token: third });
+    await pool.open("example", settings);
+    limited.add(first).add(second);
+    vi.useFakeTimers({ now: Date.now() + 2 * minuteMs, toFake: ["Date"] });
+    try {
+      expect(await pool.failover("example", "quota", settings)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(bridge.update).toHaveBeenLastCalledWith(bridge.directory, third);
+    const { accounts } = await pool.view("example");
+    expect(accounts.map(({ health }) => health)).toEqual(["cooling", "cooling", "ready"]);
+  });
+
+  it("probes one due account per tick", async () => {
+    await pool.save({ label: "First", token: first });
+    await pool.save({ label: "Second", token: second });
+    probes = [];
+    vi.useFakeTimers({ now: Date.now() + 10 * minuteMs, toFake: ["Date"] });
+    try {
+      await pool.tick();
+      await pool.tick();
+      expect(probes).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+const minuteMs = 60_000;

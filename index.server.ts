@@ -13,8 +13,9 @@ export default function contribute(server: PluginServerContext) {
   const recovery = new Recovery(pool);
   const tokenSetup = new TokenSetup(pool);
   let values = preferences.schema.parse({});
-  const refresh = () => void pool.recheck().catch(() => console.warn("[Relayline] Could not check account health."));
-  const timer = setInterval(refresh, 300_000);
+  // Ticks are cheap: each one probes at most one account that is due, and the pool spaces probes out.
+  const refresh = () => void pool.tick().catch(() => console.warn("[Relayline] Could not check account health."));
+  const timer = setInterval(refresh, 5_000);
   timer.unref();
   refresh();
   const settings = server.registerSettings(preferences);
