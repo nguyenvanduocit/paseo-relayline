@@ -30,6 +30,10 @@ test("accepts only Claude authorization endpoints with PKCE parameters", () => {
   expect(authorizeLink(`\x1b[33m${authorize}\x1b[0m\n`)).toBe(authorize);
   expect(authorizeLink(authorize.replace("claude.com", "wrong.invalid") + "\n")).toBeNull();
   expect(authorizeLink(authorize.split("&code_challenge")[0]! + "\n")).toBeNull();
+  const short = "https://claude.ai/oauth/authorize?IyhM_9E6z-Qb4WDrkOx4QEbU3E2m2P4UVRr60YRaWDF0";
+  expect(authorizeLink(`\x1b]8;id=1;${short}\x07${short}\x1b]8;;\x07\r\n`)).toBe(short);
+  expect(authorizeLink("https://claude.ai/oauth/authorize?short\n")).toBeNull();
+  expect(authorizeLink(short.replace("claude.ai", "claude.ai.invalid") + "\n")).toBeNull();
   expect(issuedToken(`Token: \x1b[32m${dummyToken}-\x1b[0m\n`)).toBe(dummyToken + "-");
 });
 

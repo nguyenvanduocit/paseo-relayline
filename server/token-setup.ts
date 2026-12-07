@@ -28,8 +28,11 @@ export function authorizeLink(output: string): string | null {
       const firstParty = url.origin === "https://claude.com" && url.pathname === "/cai/oauth/authorize" ||
         ["https://claude.ai", "https://console.anthropic.com", "https://platform.claude.com"].includes(url.origin) &&
         url.pathname === "/oauth/authorize";
-      if (firstParty && url.searchParams.get("state") && url.searchParams.get("code_challenge") &&
-          url.searchParams.get("client_id") && url.searchParams.get("response_type") === "code") return url.href;
+      const fullRequest = !!url.searchParams.get("state") && !!url.searchParams.get("code_challenge") &&
+        !!url.searchParams.get("client_id") && url.searchParams.get("response_type") === "code";
+      // Claude Code 2.1.332 and later print a short link whose query is one opaque reference.
+      const shortLink = /^\?[A-Za-z0-9_-]{20,512}$/.test(url.search) && !url.hash;
+      if (firstParty && (fullRequest || shortLink)) return url.href;
     } catch {
       // Ignore terminal text that cannot be parsed as a URL.
     }
