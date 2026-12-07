@@ -117,7 +117,10 @@ export function AccountScreen({ theme, params, layout }: PluginScreenProps) {
             const open = expanded === account.id;
             const current = pool.data?.activeAccount === account.id;
             const accountState = accountStatus(account, theme);
-            const fiveHours = account.quota?.windows.find((window) => window.id === "five_hour" && (window.resetsAt ?? 0) > Date.now());
+            // Show the window with the least room left, so a weekly limit is not hidden behind a healthy 5-hour window.
+            const tightest = account.quota?.windows
+              .filter((window) => (window.id === "five_hour" || window.id === "seven_day") && (window.resetsAt ?? 0) > Date.now())
+              .sort((left, right) => right.usedPercent - left.usedPercent)[0];
             return (
               <View key={account.id} style={{ borderTopColor: colors.border, borderTopWidth: index ? 1 : 0 }}>
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} disabled={busy || !!draft}
@@ -131,7 +134,7 @@ export function AccountScreen({ theme, params, layout }: PluginScreenProps) {
                     {layout.compact ? <Status {...accountState} label={current ? "Current session" : accountState.label} /> : null}
                   </View>
                   {!layout.compact ? <Status {...accountState} label={current ? "Current session" : accountState.label} /> : null}
-                  {fiveHours ? <Text style={muted}>{Math.round(100 - fiveHours.usedPercent)}% · 5h</Text> : null}
+                  {tightest ? <Text style={muted}>{Math.round(100 - tightest.usedPercent)}% · {tightest.id === "five_hour" ? "5h" : "7d"}</Text> : null}
                   <Icon name={open ? "ChevronUp" : "ChevronDown"} size={15} color={colors.foregroundMuted} />
                 </Pressable>
                 {open ? (

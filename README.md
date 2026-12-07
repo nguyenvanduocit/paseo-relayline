@@ -1,45 +1,152 @@
-# Relayline for Paseo
+<p align="center">
+  <img src="assets/banner.svg" alt="Relayline: keep Claude sessions running across a pool of accounts" width="100%">
+</p>
 
-Relayline keeps Claude accounts ready and switches a managed Claude Code process to another account when its current token is rejected or it reaches a recognized usage limit. You can also switch an agent yourself from the Command Center. Both paths keep the Claude conversation and configuration directory in place.
+<p align="center">
+  <a href="https://github.com/nguyenvanduocit/paseo-relayline/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/nguyenvanduocit/paseo-relayline?style=flat-square&color=2f9e63&label=release"></a>
+  <a href="https://github.com/nguyenvanduocit/paseo-relayline/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/nguyenvanduocit/paseo-relayline/ci.yml?branch=main&style=flat-square&label=ci"></a>
+  <a href="https://paseo.sh/plugins/nguyenvanduocit/relayline"><img alt="Paseo plugin registry" src="https://img.shields.io/badge/paseo-registry-2f9e63?style=flat-square"></a>
+  <img alt="Paseo version" src="https://img.shields.io/badge/paseo-%E2%89%A50.16.1-1d2320?style=flat-square">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-1d2320?style=flat-square">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/nguyenvanduocit/paseo-relayline?style=flat-square&color=1d2320"></a>
+</p>
+
+<p align="center">
+  <b>Relayline</b> keeps a pool of Claude accounts ready for <a href="https://paseo.sh">Paseo</a>.<br>
+  When an account hits its limit, the running Claude Code session moves to another account in the same conversation.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#data-and-host-access">Data and host access</a> ·
+  <a href="#development">Development</a>
+</p>
+
+---
+
+<p align="center">
+  <img src="assets/accounts.png" alt="The Claude accounts page lists each account with its status and remaining quota" width="760">
+</p>
+
+## Features
+
+| | |
+|---|---|
+| 🔁 **Live account switching** | Moves a running Claude Code process to another account without restarting it. The conversation and its configuration folder stay in place. |
+| 📡 **Rate-limit probes** | Sends each account a one-token Haiku request about every five minutes, one account at a time, to learn its 5-hour and weekly usage and when each resets. |
+| 🧭 **Failover that avoids limited accounts** | Before switching, Relayline probes the candidate and picks the account with the most room left. It skips any account that is also limited. |
+| ⏳ **Cooldown until the real reset** | A limited account shows **Limited until …** with Anthropic's reset time, and Relayline probes it again only after that time. |
+| 🧑‍💻 **Guided token setup** | Runs the official `claude setup-token` on the host. You approve the sign-in and paste the code. |
+| 🔐 **Encrypted backups** | Exports and restores account names, tokens and pause status, encrypted with scrypt and AES-256-GCM. |
+| 🩹 **Turn recovery** | Offers to continue an interrupted turn, or continues it automatically when that is safe. |
 
 ## Install
 
-Requires Paseo 0.16.1 or newer. Claude account switching also requires Claude Code and Python 3 on a macOS or Linux Paseo host.
+Requires Paseo 0.16.1 or newer. Live switching also requires Claude Code and Python 3 on a macOS or Linux host.
 
 ```sh
-paseo plugin install git:nguyenvanduocit/paseo-relayline --ref v1.2.1
+paseo plugin add nguyenvanduocit/relayline
 ```
 
-1. Open **Relayline** in the sidebar. Add a Claude OAuth setup token, or choose **Import from ZeroSub** to copy compatible Claude accounts from ZeroSub on the same host.
-2. If replacing ZeroSub, disable its plugin after the import so that one plugin owns Claude routing on the host.
-3. Choose **Enable** under **Live account switching**. Paseo applies the launcher configuration. New managed sessions use live switching. Reopen an existing session during an idle period if you want it to join the pool.
+To install a tagged release from GitHub instead:
 
-To create a token in Relayline, choose **Add account**, enter a name, and select **Create token with Claude Code**. Approve the request on Anthropic’s sign-in page and enter its authorization code in Relayline. The plugin runs the official `claude setup-token` command on the host and saves the resulting token. You can also paste a token you created yourself. Guided setup requires Python 3 on macOS or Linux. Existing sign-in folders stay in place.
+```sh
+paseo plugin install git:nguyenvanduocit/paseo-relayline --ref v1.4.2
+```
 
-## Accounts and recovery
+Then:
 
-- A periodic check verifies each active token against Anthropic. **Replace token** indicates Anthropic refused it. **Check unavailable** indicates a failed probe or a response Relayline could not classify.
-- In **Settings** on the accounts page, **Reuse last working account** keeps new sessions on the last selected eligible account. **Spread new sessions** prefers the account managing fewer live sessions. **Pause** takes an account out of automatic selection.
-- In Claude chat, the **Claude account** pill opens an account picker with the active account, verified alternatives and any readable plan quota. You can also open the account screen from the Command Center. Switching takes effect on the next model request. A request already in progress keeps its original credential.
-- For transient provider failures, Relayline can offer a continuation in the timeline. **Continue automatically when safe** adds one delayed follow-up only when the turn shows one prompt, no tool calls and no partial response. Choose **Record only** to keep diagnostics without continuation. Account failover remains governed by the account policy.
-- Relayline shows the percentage remaining and reset time for each quota window Anthropic returns. Inference-scoped setup tokens can be valid while quota access is restricted. In that case, the pill can show input and output tokens reported by the session, which measure usage and do not estimate subscription headroom. An account that reaches a recognized limit still cools down for 30 minutes.
+1. Open **Relayline** in the sidebar.
+2. Add accounts. Use **Add account → Create token with Claude Code**, paste an existing OAuth setup token, or choose **Import from ZeroSub**.
+3. Choose **Enable** under **Live switching**. New managed Claude sessions join the pool. To add an existing session, reopen it while it is idle.
+4. In **Settings**, set **New Claude sessions** to **Spread new sessions** or **Reuse last working account**.
+
+If you are replacing ZeroSub, disable its plugin after the import, so that only one plugin routes Claude accounts on the host.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/add-account.png" alt="Adding an account with a name, an optional token and the Create token with Claude Code action"></td>
+    <td width="50%"><img src="assets/settings.png" alt="Settings for account routing and interrupted-turn recovery"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Add an account, or create a token with Claude Code</sub></td>
+    <td align="center"><sub>Routing and recovery settings</sub></td>
+  </tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+  P[Probe scheduler] -- one account per slot --> A[(Account pool)]
+  A -- ready, most headroom --> S[New Claude session]
+  S -- limit or auth failure --> F{Failover}
+  F -- probe candidate --> A
+  F -- confirmed --> L[Live token update over a private socket]
+  L --> S
+```
+
+### Probe scheduling
+
+- Each tick probes at most one due account. Probes are spaced 5 to 30 seconds apart, with jitter, so a pool of 20 accounts is covered in about four minutes rather than in one burst.
+- Each account has its own next check:
+
+  | Account state | Next probe |
+  |---|---|
+  | Normal use | about 5 minutes |
+  | 90% or more of a window used | 3 minutes |
+  | Under 50% used and not assigned to a session | 8 minutes |
+  | Rate limited | just after its reset (at least 5 minutes, at most 6 hours) |
+  | Token rejected | 6 hours |
+  | Network error | backs off from 5 to 60 minutes |
+
+- Probes count toward the account's usage, at a few tokens each.
+
+### Routing
+
+- **Spread new sessions** prefers the account that manages the fewest live sessions. **Reuse last working account** keeps new sessions on the last account that worked.
+- New sessions avoid accounts that have used 90% or more of a window, as long as another account has room.
+- **Pause** takes an account out of automatic selection.
+- In Claude chat, the **Claude account** pill opens an account picker with quota for each account. A switch takes effect on the next model request.
+
+### Turn recovery
+
+For temporary provider failures, Relayline can add a **Continue** action to the timeline. **Continue automatically when safe** sends one delayed follow-up, but only when the turn shows one prompt, no tool calls and no partial reply. **Record only** keeps the diagnosis without continuing.
 
 ## Account backups
 
-Open **Backup & restore** on the accounts page. **Create backup** encrypts account names, tokens and pause status with a password. Download the resulting JSON where file downloads are supported, or copy the encrypted text. **Restore from backup** is always shown, even when the pool is empty: select the file or paste the encrypted text and enter the same password. Restore adds accounts and skips duplicate tokens. Host settings, session assignments and quota readings are outside the account backup.
+<img align="right" src="assets/backup.png" alt="Restore from backup and Create backup panels" width="380">
+
+Open **Backup & restore** on the accounts page.
+
+- **Create backup** encrypts account names, tokens and pause status with your password, which must be at least 12 characters. You can download the file or copy the encrypted text.
+- **Restore from backup** is always shown, even on an empty pool. It adds accounts and skips tokens that are already in the pool.
+
+Backups do not include host settings, session assignments or quota readings.
+
+<br clear="right">
 
 ## Data and host access
 
-Guided setup runs Claude Code in a temporary profile. The plugin relays the authorization code to the local CLI and removes the temporary profile once the command ends. CLI output and the issued token are kept on the host. Account backups use scrypt and AES-256-GCM. The client receives the encrypted backup for export, and its password is sent to the host for encryption or restoration.
+- Token records are stored on the Paseo host under the Paseo home folder, in a file only your user can read. The client receives account names, health and quota, never token values.
+- Tokens are sent only to `api.anthropic.com`, for probes and quota checks, and to the local Claude Code process.
+- Guided setup runs Claude Code in a temporary profile and deletes the profile when the command ends.
+- Enabling live switching copies Relayline's Python launcher into its data folder and changes Paseo's Claude launch command. Token updates go through a private Unix socket for each session, using Claude Code's stream-JSON control frame.
+- Turn recovery reads the latest turn to classify the failure, and may send a fixed continuation prompt to the same agent.
 
-Relayline stores token records in a host-local file with owner-only permissions under the Paseo home. Tokens go to api.anthropic.com for verification and a quota check and to the local Claude Code process for authentication. The account screen receives names, health and assignment, without token values. Import reads ZeroSub's registry and configured Claude account settings. It skips custom endpoints and leaves the source files in place.
-
-Enabling live switching copies Relayline's Python launcher into its local data directory and changes the Claude launch command in Paseo. The launcher relays the normal stream and accepts token updates through a private per-session Unix socket. Relayline uses Claude Code's stream JSON control frame to update the token. The plugin reads the latest turn to classify failures and may send a fixed continuation prompt to the same agent. Your agent provider handles that conversation as usual.
-
-To disable routing, set **Account policy** to **Off**. Existing managed sessions adopt the change on their next open. If uninstalling, restore Paseo's default Claude command in its provider settings to remove the launcher configuration.
+To stop routing, set **New Claude sessions** to **Off**. Before uninstalling, restore Paseo's default Claude command in its provider settings.
 
 ## Development
 
-Install development dependencies with `npm ci`, then run `npm run typecheck` and `npm test`. Paseo compiles the source at install time. Python uses its standard library.
+```sh
+npm ci
+npm run typecheck
+npm test
+```
 
-Relayline's live Claude transport incorporates MIT-licensed code derived from [ZeroSub](https://github.com/kapybara-org/zerosub). See [LICENSE](LICENSE).
+Paseo compiles the source when the plugin is installed. The Python bridge uses only the standard library. During development, install the plugin from its folder and run `paseo plugin reload relayline` after each change.
+
+Relayline's live Claude transport includes MIT-licensed code derived from [ZeroSub](https://github.com/kapybara-org/zerosub). See [LICENSE](LICENSE).

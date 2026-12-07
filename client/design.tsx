@@ -8,13 +8,19 @@ type PluginTheme = PluginSurfaceProps["theme"];
 
 export type Account = z.output<typeof poolView>["accounts"][number];
 
+function until(at: number) {
+  const time = new Date(at);
+  const clock = time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return at - Date.now() < 20 * 3_600_000 ? clock : `${time.toLocaleDateString([], { weekday: "short" })} ${clock}`;
+}
+
 export function accountStatus(account: Account, theme: PluginTheme) {
   const colors = theme.colors;
   if (account.parked) return { label: "Paused", color: colors.foregroundMuted };
   switch (account.health) {
     case "ready": return { label: "Ready", color: colors.statusSuccess };
     case "rejected": return { label: "Replace token", color: colors.statusDanger };
-    case "cooling": return { label: "Cooling down", color: colors.statusWarning };
+    case "cooling": return { label: account.availableAt ? `Limited until ${until(account.availableAt)}` : "Cooling down", color: colors.statusWarning };
     case "unchecked": return { label: "Checking", color: colors.foregroundMuted };
     case "unreachable": return { label: "Check unavailable", color: colors.statusWarning };
   }

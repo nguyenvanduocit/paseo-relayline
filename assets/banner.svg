@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="Relayline: Claude account continuity for Paseo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#121413"/>
+      <stop offset="1" stop-color="#1d2320"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.35" r="0.55">
+      <stop offset="0" stop-color="#2f9e63" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#2f9e63" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f9e63" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#4fd18b"/>
+      <stop offset="1" stop-color="#2f9e63" stop-opacity="0"/>
+    </linearGradient>
+    <style>
+      .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+      .card { fill: #222624; stroke: #333a36; stroke-width: 1.5; }
+      .name { fill: #e9ecea; font-size: 19px; font-weight: 600; }
+      .meta { fill: #8b938f; font-size: 16px; }
+    </style>
+  </defs>
+  <rect width="1280" height="400" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="400" rx="24" fill="url(#glow)"/>
+
+  <g class="t">
+    <text x="80" y="160" fill="#f4f6f5" font-size="68" font-weight="700" letter-spacing="-1.5">Relayline</text>
+    <text x="82" y="210" fill="#a9b2ad" font-size="24">Keep Claude sessions running across a pool of accounts.</text>
+    <g font-size="17" fill="#cfd6d2">
+      <rect x="80" y="246" width="176" height="38" rx="19" fill="#1f2a24" stroke="#2f5c43"/>
+      <text x="168" y="271" text-anchor="middle">Live account switch</text>
+      <rect x="268" y="246" width="186" height="38" rx="19" fill="#1f2a24" stroke="#2f5c43"/>
+      <text x="361" y="271" text-anchor="middle">Rate-limit probes</text>
+      <rect x="466" y="246" width="166" height="38" rx="19" fill="#1f2a24" stroke="#2f5c43"/>
+      <text x="549" y="271" text-anchor="middle">Turn recovery</text>
+    </g>
+    <text x="82" y="336" fill="#6f7873" font-size="16">A trusted plugin for Paseo · macOS and Linux</text>
+
+    <!-- account stack -->
+    <path d="M770 104 C 730 104, 730 284, 770 284" fill="none" stroke="url(#line)" stroke-width="3"/>
+    <circle cx="770" cy="284" r="5" fill="#4fd18b"/>
+
+    <g transform="translate(780 70)">
+      <rect class="card" width="420" height="68" rx="14" opacity="0.6"/>
+      <text class="name" x="24" y="42" opacity="0.6">Research team</text>
+      <circle cx="232" cy="36" r="5" fill="#d9a35b" opacity="0.7"/>
+      <text class="meta" x="246" y="42" fill="#d9a35b" opacity="0.7">Limited · resets Wed</text>
+    </g>
+    <g transform="translate(780 160)">
+      <rect class="card" width="420" height="68" rx="14" opacity="0.8"/>
+      <text class="name" x="24" y="42" opacity="0.8">Personal</text>
+      <circle cx="232" cy="36" r="5" fill="#d9a35b" opacity="0.8"/>
+      <text class="meta" x="246" y="42" opacity="0.8">93% used · 5h</text>
+    </g>
+    <g transform="translate(780 250)">
+      <rect width="420" height="68" rx="14" fill="#203229" stroke="#3c8f63" stroke-width="2"/>
+      <text class="name" x="24" y="42">Work · Max</text>
+      <circle cx="232" cy="36" r="5" fill="#4fd18b"/>
+      <text class="meta" x="246" y="42" fill="#7fdcaa">Switched · 66% left</text>
+    </g>
+  </g>
+</svg>
