@@ -62,13 +62,15 @@ export class Recovery {
       const page = await agent.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
       if (this.observing.get(agentId) !== observation) return;
       const items = page.entries.filter((entry) => entry.turnId === turnId).map((entry) => entry.item);
-      if (!items.some((item) => item.type === "user_message")) return;
+      // Autonomous turns (background task results, schedules) carry no prompt and sometimes no rows at all.
+      // They still need the account switched, but there is no prompt to continue.
+      const prompted = items.some((item) => item.type === "user_message");
       const lastReply = items.findLast((item) => item.type === "assistant_message");
       const refusal = event.agent.provider === "claude" && lastReply?.type === "assistant_message" &&
         claudeRefusal.test(lastReply.text.trim()) ? lastReply : undefined;
       const kind = event.outcome.kind === "failed" ? classify(event.outcome.error)
         : refusal?.type === "assistant_message" ? (/limit/i.test(refusal.text) ? "quota" : "authentication") : null;
-      if (!kind) return;
+      if (!kind || (!prompted && kind !== "quota" && kind !== "authentication")) return;
       const switched = (kind === "quota" || kind === "authentication") &&
         await this.pool.failover(agentId, kind, this.settings).catch(() => false);
       if (this.observing.get(agentId) !== observation) return;
@@ -79,7 +81,7 @@ export class Recovery {
       }
       const record: IncidentRecord = {
         turnId, provider,
-        incident: { id, kind, switched, stage: (isTransient(kind) || switched) && !isRecoveryTurn(items) &&
+        incident: { id, kind, switched, stage: prompted && (isTransient(kind) || switched) && !isRecoveryTurn(items) &&
           this.settings.mode !== "observe" ? "ready" : "recorded" },
       };
       this.records.set(agentId, record);

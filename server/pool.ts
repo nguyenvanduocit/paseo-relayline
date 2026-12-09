@@ -382,7 +382,9 @@ export class Pool {
       const known = this.limit(next.id, next.token);
       if (!known || Date.now() - known.checkedAt > minute) {
         await this.check(next).catch(() => {});
-        if (!this.usable(next)) continue;
+        // An unreachable probe keeps an old "ready", so require a result from this check before switching.
+        const fresh = this.limit(next.id, next.token);
+        if (!fresh || Date.now() - fresh.checkedAt > minute || !this.usable(next)) continue;
       }
       await this.move(agentId, next.id);
       return true;

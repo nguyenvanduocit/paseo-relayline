@@ -1,7 +1,7 @@
 {
   "name": "relayline",
   "private": true,
-  "version": "1.4.2",
+  "version": "1.4.3",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",

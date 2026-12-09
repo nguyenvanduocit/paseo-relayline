@@ -54,7 +54,7 @@ paseo plugin add nguyenvanduocit/relayline
 To install a tagged release from GitHub instead:
 
 ```sh
-paseo plugin install git:nguyenvanduocit/paseo-relayline --ref v1.4.2
+paseo plugin install git:nguyenvanduocit/paseo-relayline --ref v1.4.3
 ```
 
 Then:
